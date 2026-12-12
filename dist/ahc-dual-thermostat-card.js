@@ -14,7 +14,7 @@
  * comfort_min / comfort_max / eco_min / eco_max          (optional, default: helper min/max)
  */
 
-const VERSION = "1.2.1";
+const VERSION = "1.2.2";
 
 // Geometry (SVG user units)
 const CX = 160, CY = 160, R = 132, STROKE = 22, GAP = 9; // GAP in degrees at both ends of each half

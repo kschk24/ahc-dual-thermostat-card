@@ -58,7 +58,7 @@ write it to the wrong helper.
 1. Copy `dist/ahc-dual-thermostat-card.js` to `<config>/www/`.
    If the `www` folder did not exist before, restart Home Assistant once.
 2. Go to **Settings > Dashboards > ... > Resources > Add resource**:
-   - URL: `/local/ahc-dual-thermostat-card.js?v=1.2.1`
+   - URL: `/local/ahc-dual-thermostat-card.js?v=1.2.2`
    - Type: **JavaScript module**
 3. Hard-reload the browser (`Ctrl+Shift+R`). In the Companion app use
    **Settings > Companion App > Debugging > Reset frontend cache**.

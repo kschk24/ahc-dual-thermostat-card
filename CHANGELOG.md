@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2
+
+- README: screenshot and link to the Advanced Heating Control community thread
+- No functional changes to the card
+
 ## 1.2.1
 
 - First public release
