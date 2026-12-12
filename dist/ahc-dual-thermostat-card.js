@@ -248,10 +248,10 @@ class AhcDualThermostatCard extends HTMLElement {
         ha-card { padding: 12px 16px 16px; box-sizing: border-box; height: 100%; }
         .head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
         .name { font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
-        .mode-pill { font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 12px;
-          background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-        .dial { position: relative; width: 100%; max-width: 330px; margin: 4px auto 0; aspect-ratio: 1; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-        svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+        .mode-pill { display: inline-block; font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 12px; color: var(--accent); }
+        .dial { position: relative; width: 100%; max-width: 330px; margin: 4px auto 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+        .dial::before { content: ""; display: block; padding-top: 100%; } /* square without aspect-ratio */
+        svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; }
         .track, .fill, .hit { fill: none; stroke-linecap: round; }
         .track { stroke-width: ${STROKE}; opacity: .18; }
         .track.comfort, .fill.comfort { stroke: var(--c-comfort); }
@@ -266,7 +266,7 @@ class AhcDualThermostatCard extends HTMLElement {
         .inactive { opacity: .45; }
         .dragging .handle { cursor: grabbing; }
 
-        .center { position: absolute; inset: 15%; display: flex; flex-direction: column; align-items: center;
+        .center { position: absolute; top: 15%; right: 15%; bottom: 15%; left: 15%; display: flex; flex-direction: column; align-items: center;
           justify-content: center; gap: 2px; pointer-events: none; text-align: center; }
         .setrow { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
         .setrow .lbl { font-size: 13px; font-weight: 500; min-width: 92px; }
@@ -274,7 +274,7 @@ class AhcDualThermostatCard extends HTMLElement {
         .setrow.eco .lbl { color: var(--c-eco); }
         .setrow.inactive { opacity: .55; }
         button.pm { width: 28px; height: 28px; border-radius: 50%; border: none; cursor: pointer; font-size: 18px; line-height: 28px;
-          padding: 0; color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+          padding: 0; color: var(--primary-text-color); background: none; }
         button.pm:active { transform: scale(.92); }
         .big { font-size: 54px; font-weight: 400; line-height: 1.05; color: var(--primary-text-color); margin-top: 6px; }
         .big .unit { font-size: .45em; vertical-align: top; margin-left: 2px; color: var(--secondary-text-color); }
@@ -295,14 +295,25 @@ class AhcDualThermostatCard extends HTMLElement {
         .foot { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
         button.eco-btn { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 20px;
           border: none; cursor: pointer; font: inherit; font-size: 14px; font-weight: 500; color: var(--primary-text-color);
-          background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); transition: background .2s, color .2s; }
+          background: none; transition: background .2s, color .2s; }
         button.eco-btn.on { background: var(--c-eco); color: #fff; }
         .valve { flex: 1; min-width: 0; }
         .valve .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--secondary-text-color); margin-bottom: 4px; }
         .valve .row b { color: var(--primary-text-color); font-weight: 500; }
-        .bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--c-comfort) 18%, transparent); overflow: hidden; }
+        .bar { height: 8px; border-radius: 4px; overflow: hidden; }
         .bar > div { height: 100%; width: 0; background: var(--c-comfort); border-radius: 4px; transition: width .6s; }
         .hidden { display: none !important; }
+
+        /* Tinted backgrounds as a layer with opacity instead of color-mix(), which older browsers lack */
+        .mode-pill, button.pm, button.eco-btn, .bar { position: relative; isolation: isolate; }
+        .mode-pill::before, button.pm::before, button.eco-btn::before, .bar::before {
+          content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit;
+          background: currentColor; z-index: -1; pointer-events: none; }
+        .mode-pill::before { opacity: .18; }
+        button.pm::before { opacity: .1; }
+        button.eco-btn::before { opacity: .08; }
+        button.eco-btn.on::before { opacity: 0; }
+        .bar::before { background: var(--c-comfort); opacity: .18; }
         ha-icon { --mdc-icon-size: 1.15em; vertical-align: -0.2em; }
         .mode-pill ha-icon, .lbl ha-icon { margin-right: 3px; }
         .heat-chip { flex: 1; text-align: right; font-size: 14px; font-weight: 500; color: var(--c-comfort); }
@@ -506,8 +517,8 @@ class AhcDualThermostatCard extends HTMLElement {
     const v = this._snap(kind, cur + dir * step);
     this._pending[kind] = { value: v, until: Date.now() + 60000 };
     this._update();
-    clearTimeout(this._stepTimer?.[kind]);
     this._stepTimer = this._stepTimer || {};
+    clearTimeout(this._stepTimer[kind]);
     // Collect quick +/- taps into one service call
     this._stepTimer[kind] = setTimeout(() => {
       // Pending is dropped when HA already has this value (e.g. + at max, or + then -)
@@ -562,8 +573,10 @@ class AhcDualThermostatCard extends HTMLElement {
 
     const comfort = this._value("comfort");
     const eco = this._value("eco");
-    const realComfort = parseFloat(this._st(c.comfort)?.state);
-    const realEco = parseFloat(this._st(c.eco)?.state);
+    const comfortState = this._st(c.comfort);
+    const ecoState = this._st(c.eco);
+    const realComfort = comfortState ? parseFloat(comfortState.state) : NaN;
+    const realEco = ecoState ? parseFloat(ecoState.state) : NaN;
     const target = climate ? climate.attributes.temperature : undefined;
     const unavailable = !climate || ["unavailable", "unknown"].includes(climate.state);
     const off = unavailable || climate.state === "off";
@@ -596,7 +609,7 @@ class AhcDualThermostatCard extends HTMLElement {
       const { min, max } = this._range(kind);
       el.handle[kind].setAttribute("aria-valuemin", min);
       el.handle[kind].setAttribute("aria-valuemax", max);
-      el.handle[kind].setAttribute("aria-valuenow", v ?? "");
+      el.handle[kind].setAttribute("aria-valuenow", v === null ? "" : v);
       const active = mode === kind || (mode !== "eco" && mode !== "comfort");
       const dragging = this._drag && this._drag.kind === kind;
       el.fill[kind].classList.toggle("inactive", !active && !dragging);
@@ -637,12 +650,15 @@ class AhcDualThermostatCard extends HTMLElement {
   }
 }
 
-customElements.define("ahc-dual-thermostat-card", AhcDualThermostatCard);
-window.customCards = window.customCards || [];
-window.customCards.push({
-  type: "ahc-dual-thermostat-card",
-  name: "AHC Dual Thermostat",
-  description: "Comfort (top) and eco (bottom) temperature as two half-circle sliders for Advanced Heating Control",
-  preview: false,
-});
-console.info(`%c AHC-DUAL-THERMOSTAT %c ${VERSION} `, "background:#ff8100;color:#fff", "background:#4caf50;color:#fff");
+// Guard: the file may be loaded twice (e.g. HACS resource plus a manual one)
+if (!customElements.get("ahc-dual-thermostat-card")) {
+  customElements.define("ahc-dual-thermostat-card", AhcDualThermostatCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "ahc-dual-thermostat-card",
+    name: "AHC Dual Thermostat",
+    description: "Comfort (top) and eco (bottom) temperature as two half-circle sliders for Advanced Heating Control",
+    preview: false,
+  });
+  console.info(`%c AHC-DUAL-THERMOSTAT %c ${VERSION} `, "background:#ff8100;color:#fff", "background:#4caf50;color:#fff");
+}
