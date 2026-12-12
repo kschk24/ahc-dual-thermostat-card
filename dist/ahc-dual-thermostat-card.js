@@ -10,8 +10,8 @@
  * eco: input_number.eco_temperature                      (required, input_number or number)
  * force_eco: input_boolean.force_eco                     (optional, input_boolean or switch)
  * valve: number.my_thermostat_valve_opening_degree       (optional, read-only; without it the footer shows only "Heating")
- * name: Thermostat                                       (optional)
- * comfort_min / comfort_max / eco_min / eco_max          (optional, default: helper min/max)
+ * name: Thermostat                                       (optional, default: thermostat name)
+ * comfort_min / comfort_max / eco_min / eco_max          (optional, narrows the helper min/max)
  */
 
 const VERSION = "1.2.2";
@@ -47,6 +47,15 @@ function handlePos(kind, frac) {
   return pt(a.start + (a.end - a.start) * Math.max(0, Math.min(1, frac)));
 }
 
+// Number from config/attributes, or the fallback when missing or not a number
+const num = (v, fallback) => {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const RANGE_KEYS = ["comfort_min", "comfort_max", "eco_min", "eco_max"];
+
 const icon = (name) => `<ha-icon icon="mdi:${name}"></ha-icon>`;
 
 const fmt = (v, digits = 1) =>
@@ -65,7 +74,16 @@ class AhcDualThermostatCard extends HTMLElement {
 
   setConfig(config) {
     if (!config || typeof config !== "object") throw new Error("Invalid configuration");
-    this._config = { name: "Thermostat", ...config };
+    for (const k of RANGE_KEYS) {
+      const present = config[k] !== undefined && config[k] !== null && config[k] !== "";
+      if (present && num(config[k], null) === null) throw new Error(`'${k}' must be a number`);
+    }
+    for (const kind of ["comfort", "eco"]) {
+      const min = num(config[`${kind}_min`], null);
+      const max = num(config[`${kind}_max`], null);
+      if (min !== null && max !== null && min >= max) throw new Error(`'${kind}_min' must be lower than '${kind}_max'`);
+    }
+    this._config = { ...config };
     this._missing = ["climate", "comfort", "eco"].filter((k) => !config[k]);
     if (this._hass) {
       if (!this._built) this._build();
@@ -92,7 +110,7 @@ class AhcDualThermostatCard extends HTMLElement {
     const ids = Object.keys((hass && hass.states) || {});
     const find = (domains, words) =>
       ids.find((id) => domains.includes(id.split(".")[0]) && words.some((w) => id.toLowerCase().includes(w)));
-    const stub = { name: "Thermostat" };
+    const stub = {};
     const climate = ids.find((id) => id.startsWith("climate."));
     const comfort = find(["input_number"], ["comfort", "komfort"]);
     const eco = find(["input_number"], ["eco"]);
@@ -174,13 +192,20 @@ class AhcDualThermostatCard extends HTMLElement {
     return id && this._hass ? this._hass.states[id] : undefined;
   }
 
+  // The card's range options can only narrow the helper's own range: set_value rejects values outside it
   _range(kind) {
     const s = this._st(this._config[kind]);
     const a = (s && s.attributes) || {};
-    const min = Number(this._config[`${kind}_min`] ?? a.min ?? 12);
-    const max = Number(this._config[`${kind}_max`] ?? a.max ?? 26);
-    const step = Number(a.step ?? 0.5);
-    return { min, max, step };
+    const hMin = num(a.min, 12);
+    const hMax = num(a.max, 26);
+    let min = Math.max(hMin, num(this._config[`${kind}_min`], hMin));
+    let max = Math.min(hMax, num(this._config[`${kind}_max`], hMax));
+    if (!(max > min)) {
+      min = hMin;
+      max = hMax;
+    }
+    const step = num(a.step, 0.5);
+    return { min, max, step: step > 0 ? step : 0.5 };
   }
 
   _value(kind) {
@@ -193,7 +218,7 @@ class AhcDualThermostatCard extends HTMLElement {
 
   _frac(kind, v) {
     const { min, max } = this._range(kind);
-    if (v === null) return 0;
+    if (v === null || !(max > min)) return 0;
     return (v - min) / (max - min);
   }
 
@@ -347,7 +372,9 @@ class AhcDualThermostatCard extends HTMLElement {
     this._el.ecobtn.addEventListener("click", () => {
       if (!this._config.force_eco) return;
       const id = this._config.force_eco;
-      this._hass.callService(id.split(".")[0], "toggle", { entity_id: id });
+      this._hass
+        .callService(id.split(".")[0], "toggle", { entity_id: id })
+        .catch((err) => this._showWarn(`Could not toggle Force Eco: ${err.message || err}`));
     });
 
     this._built = true;
@@ -495,13 +522,13 @@ class AhcDualThermostatCard extends HTMLElement {
     el.dial.classList.toggle("hidden", incomplete);
     el.foot.classList.toggle("hidden", incomplete);
     el.pill.classList.toggle("hidden", incomplete);
-    el.name.textContent = c.name;
+    const climate = this._st(c.climate);
+    el.name.textContent = c.name || (climate && climate.attributes.friendly_name) || "Thermostat";
     if (incomplete) {
       const n = { climate: "thermostat", comfort: "comfort helper", eco: "eco helper" };
       el.hint.textContent = `Please select: ${this._missing.map((k) => n[k]).join(", ")}`;
       return;
     }
-    const climate = this._st(c.climate);
 
     // Drop pending values once HA reports them
     for (const kind of ["comfort", "eco"]) {
@@ -516,16 +543,18 @@ class AhcDualThermostatCard extends HTMLElement {
     const realComfort = parseFloat(this._st(c.comfort)?.state);
     const realEco = parseFloat(this._st(c.eco)?.state);
     const target = climate ? climate.attributes.temperature : undefined;
-    const off = !climate || climate.state === "off";
     const unavailable = !climate || ["unavailable", "unknown"].includes(climate.state);
+    const off = unavailable || climate.state === "off";
 
-    // Same logic as the status markdown: compare TRV target with the helpers
+    // Compare TRV target with the helpers, with a tolerance of half the thermostat step
+    // (TRV and helper may round differently)
+    const tStep = num(climate && climate.attributes.target_temp_step, 0.5);
+    const near = (a, b) => Math.abs(a - b) < tStep / 2;
+    const t = num(target, NaN);
     let mode = "other";
     if (off) mode = "off";
-    else if (target != null && Number(target) === realEco && realEco !== realComfort) mode = "eco";
-    else if (target != null && Number(target) === realComfort) mode = "comfort";
-
-    el.name.textContent = c.name;
+    else if (near(t, realEco) && !near(realEco, realComfort)) mode = "eco";
+    else if (near(t, realComfort)) mode = "comfort";
     const pill = {
       eco: [`${icon("leaf")}Eco active`, "var(--c-eco)"],
       comfort: [`${icon("weather-sunny")}Comfort active`, "var(--c-comfort)"],
@@ -558,7 +587,7 @@ class AhcDualThermostatCard extends HTMLElement {
     // Centre
     const cur = climate ? climate.attributes.current_temperature : null;
     el.cur.innerHTML = `${fmt(cur)}<span class="unit">°C</span>`;
-    const heating = climate && climate.attributes.hvac_action === "heating";
+    const heating = !!climate && ["heating", "preheating"].includes(climate.attributes.hvac_action);
     el.sub.innerHTML = unavailable
       ? "Thermostat unavailable"
       : `Target <b>${fmt(target)} °C</b> · ${heating ? `<span class="flame">${icon("fire")} heating</span>` : "idle"}`;
