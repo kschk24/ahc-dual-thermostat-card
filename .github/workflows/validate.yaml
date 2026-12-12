@@ -17,3 +17,17 @@ jobs:
         uses: "hacs/action@main"
         with:
           category: "plugin"
+
+  version-check:
+    runs-on: "ubuntu-latest"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: VERSION, README ?v= and CHANGELOG must match
+        run: |
+          js=$(sed -n 's/^const VERSION = "\(.*\)";/\1/p' dist/ahc-dual-thermostat-card.js)
+          readme=$(grep -o 'ahc-dual-thermostat-card\.js?v=[0-9.]*' README.md | head -1 | cut -d= -f2)
+          changelog=$(grep -m1 -o '^## [0-9][0-9.]*' CHANGELOG.md | cut -c4-)
+          echo "js=$js readme=$readme changelog=$changelog"
+          [ -n "$js" ] && [ "$js" = "$readme" ] && [ "$js" = "$changelog" ]
