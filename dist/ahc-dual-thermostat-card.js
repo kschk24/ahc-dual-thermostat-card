@@ -95,9 +95,21 @@ class AhcDualThermostatCard extends HTMLElement {
   }
 
   set hass(hass) {
+    const old = this._hass;
     this._hass = hass;
     if (!this._built) this._build();
+    if (old && !this._needsUpdate(old, hass)) return;
     this._update();
+  }
+
+  // HA sets hass on every state change in the house: redraw only when something shown changed
+  _needsUpdate(old, hass) {
+    if (!this._config || this._drag || Object.keys(this._pending).length) return true;
+    if (old.config !== hass.config) return true;
+    return ["climate", "comfort", "eco", "force_eco", "valve"].some((k) => {
+      const id = this._config[k];
+      return id && old.states[id] !== hass.states[id];
+    });
   }
 
   getCardSize() {
@@ -556,6 +568,13 @@ class AhcDualThermostatCard extends HTMLElement {
   }
 
   // ---------- render ----------
+  // Write innerHTML only when it changed (compares with the last string written, not the parsed DOM)
+  _html(node, html) {
+    if (node._html === html) return;
+    node.innerHTML = html;
+    node._html = html;
+  }
+
   _update() {
     if (!this._built || !this._hass || !this._config) return;
     const c = this._config;
@@ -574,12 +593,12 @@ class AhcDualThermostatCard extends HTMLElement {
       return;
     }
 
-    // Drop pending values once HA reports them
+    // Drop pending values once HA reports them, or once they expired
     for (const kind of ["comfort", "eco"]) {
       const p = this._pending[kind];
       if (!p || (this._drag && this._drag.kind === kind)) continue;
       const s = this._st(c[kind]);
-      if (s && parseFloat(s.state) === p.value) delete this._pending[kind];
+      if ((s && parseFloat(s.state) === p.value) || Date.now() >= p.until) delete this._pending[kind];
     }
 
     const comfort = this._value("comfort");
@@ -607,7 +626,7 @@ class AhcDualThermostatCard extends HTMLElement {
       off: [unavailable ? "unavailable" : "Off", "var(--secondary-text-color)"],
       other: [target != null ? `Target ${fmt(target)} ${unit}` : "–", "var(--secondary-text-color)"],
     }[mode];
-    if (el.pill.innerHTML !== pill[0]) el.pill.innerHTML = pill[0];
+    this._html(el.pill, pill[0]);
     el.pill.style.setProperty("--accent", pill[1]);
 
     // Rings
@@ -627,16 +646,19 @@ class AhcDualThermostatCard extends HTMLElement {
       el.handle[kind].classList.toggle("inactive", !active && !dragging);
       el.row[kind].classList.toggle("inactive", !active && !dragging);
       const lbl = `${icon(kind === "comfort" ? "weather-sunny" : "leaf")}<span class="lbl-name">${kind === "comfort" ? "Comfort" : "Eco"} </span>${fmt(v)} °`;
-      if (el.lbl[kind].innerHTML !== lbl) el.lbl[kind].innerHTML = lbl;
+      this._html(el.lbl[kind], lbl);
     }
 
     // Centre
     const cur = climate ? climate.attributes.current_temperature : null;
-    el.cur.innerHTML = `${fmt(cur)}<span class="unit">${unit}</span>`;
+    this._html(el.cur, `${fmt(cur)}<span class="unit">${unit}</span>`);
     const heating = !!climate && ["heating", "preheating"].includes(climate.attributes.hvac_action);
-    el.sub.innerHTML = unavailable
-      ? "Thermostat unavailable"
-      : `Target <b>${fmt(target)} ${unit}</b> · ${heating ? `<span class="flame">${icon("fire")} heating</span>` : "idle"}`;
+    this._html(
+      el.sub,
+      unavailable
+        ? "Thermostat unavailable"
+        : `Target <b>${fmt(target)} ${unit}</b> · ${heating ? `<span class="flame">${icon("fire")} heating</span>` : "idle"}`
+    );
 
     // Force eco button
     const fe = this._st(c.force_eco);
