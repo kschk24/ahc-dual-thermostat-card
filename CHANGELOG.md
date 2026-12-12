@@ -4,9 +4,10 @@
 
 ### Changed
 
-- Touch screens: dragging a ring starts at once, while swiping anywhere else on the card scrolls
-  the page. Touch uses touch events (like Home Assistant's own slider), which fixes dragging on
-  iPhone / iPad (Safari and the Companion app)
+- Touch screens: swiping over the card outside the rings now scrolls the page. Before, the whole
+  card blocked scrolling. Dragging a ring still starts at once. Touch input uses touch events,
+  like Home Assistant's own slider, so dragging works reliably on iPhone / iPad (Safari and the
+  Companion app)
 - Narrow cards (e.g. half width in a sections view) get a smaller centre, so the -/+ rows no longer
   overlap the ring
 - Uses the temperature unit of Home Assistant (°C or °F) instead of a fixed °C
