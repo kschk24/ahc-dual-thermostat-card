@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.3.0
+
+### Changed
+
+- Touch screens: a slider moves only after a short hold (about 0.25 s), like Home Assistant's own
+  thermostat card. Swiping over the card scrolls the page. Mouse and pen stay instant
+- Narrow cards (e.g. half width in a sections view) get a smaller centre, so the -/+ rows no longer
+  overlap the ring
+- Uses the temperature unit of Home Assistant (°C or °F) instead of a fixed °C
+- The card title defaults to the thermostat's name instead of "Thermostat"
+- `comfort_min` / `comfort_max` / `eco_min` / `eco_max` can only narrow the helper's range.
+  Values outside it were rejected by Home Assistant
+- Mode detection ("Comfort active" / "Eco active") tolerates rounding differences between
+  thermostat and helpers
+- Fewer redraws: the card updates only when one of its entities changes
+
+### Fixed
+
+- Console error after tapping + at the maximum, or + then − quickly
+- A second finger on the other ring discarded the first change
+- Tapping near the end of the comfort ring could move the eco ring
+- A drag could get stuck when the browser dropped the pointer
+- The editor preview did not update right away after a config change
+- The pill showed "–" instead of "unavailable" when the thermostat was unavailable
+- Inverted or non-numeric range options broke the slider; they now show an error
+- Failed Force Eco toggles are shown instead of failing silently
+- "preheating" counts as heating
+- Works on older browsers that Home Assistant still supports (e.g. old wall tablets): no
+  modern-only syntax or CSS
+- Loading the file twice no longer throws an error
+- Screen readers announce the value with its unit
+
 ## 1.2.2
 
 - README: screenshot and link to the Advanced Heating Control community thread

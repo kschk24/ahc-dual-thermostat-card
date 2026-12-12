@@ -27,6 +27,9 @@ project and not affiliated with AHC.
 - Optional valve opening bar (in %). Without a valve entity the footer only shows
   "Heating" while the thermostat is heating
 - Visual editor, sliders usable by drag, tap, -/+ buttons and keyboard (arrow keys)
+- On touch screens a slider moves only after a short hold (about 0.25 s), so swiping over the
+  card scrolls the page instead of changing a temperature. Mouse and pen work instantly
+- Adapts to narrow cards and uses the temperature unit of your Home Assistant (°C or °F)
 - Uses theme colours and standard Material Design Icons
 
 ## Requirements
@@ -58,7 +61,7 @@ write it to the wrong helper.
 1. Copy `dist/ahc-dual-thermostat-card.js` to `<config>/www/`.
    If the `www` folder did not exist before, restart Home Assistant once.
 2. Go to **Settings > Dashboards > ... > Resources > Add resource**:
-   - URL: `/local/ahc-dual-thermostat-card.js?v=1.2.2`
+   - URL: `/local/ahc-dual-thermostat-card.js?v=1.3.0`
    - Type: **JavaScript module**
 3. Hard-reload the browser (`Ctrl+Shift+R`). In the Companion app use
    **Settings > Companion App > Debugging > Reset frontend cache**.
@@ -91,9 +94,12 @@ valve: number.my_thermostat_valve_opening_degree
 | `eco` | yes | `input_number` (or `number`) for the eco temperature (lower half-circle) |
 | `force_eco` | no | `input_boolean` or `switch` used as Force Eco in AHC. Hidden when not set |
 | `valve` | no | Valve opening in % (`number`, `sensor` or `input_number`). When not set, the footer only shows "Heating" while heating |
-| `name` | no | Card title, default `Thermostat` |
-| `comfort_min`, `comfort_max` | no | Range of the comfort slider, default: min/max of the helper |
-| `eco_min`, `eco_max` | no | Range of the eco slider, default: min/max of the helper |
+| `name` | no | Card title, default: name of the thermostat |
+| `comfort_min`, `comfort_max` | no | Narrows the range of the comfort slider, default: min/max of the helper |
+| `eco_min`, `eco_max` | no | Narrows the range of the eco slider, default: min/max of the helper |
+
+The range options can only narrow the helper's own min/max, because Home Assistant rejects values
+outside the helper's range. Set the helper's min/max to widen the range.
 
 ## How the active mode is detected
 
@@ -101,6 +107,8 @@ The card compares the thermostat's current target temperature with both helpers:
 
 - target = eco value (and eco differs from comfort): **Eco active**
 - target = comfort value: **Comfort active**
+- values count as equal when they differ by less than half the thermostat's temperature step,
+  because thermostat and helper may round differently
 - otherwise the card shows the current target
 
 This catches every reason AHC switches to eco (away, schedule, Force Eco, ...), not only the
