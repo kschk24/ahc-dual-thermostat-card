@@ -126,7 +126,7 @@ class AhcDualThermostatCard extends HTMLElement {
   // Visual editor (built-in form editor)
   static getConfigForm() {
     const ent = (domain) => ({ entity: { filter: { domain } } });
-    const num = { number: { mode: "box", step: 0.5, unit_of_measurement: "°C" } };
+    const numSel = { number: { mode: "box", step: 0.5, unit_of_measurement: "°" } };
     const labels = {
       name: "Name",
       climate: "Thermostat",
@@ -171,10 +171,10 @@ class AhcDualThermostatCard extends HTMLElement {
               type: "grid",
               name: "",
               schema: [
-                { name: "comfort_min", selector: num },
-                { name: "comfort_max", selector: num },
-                { name: "eco_min", selector: num },
-                { name: "eco_max", selector: num },
+                { name: "comfort_min", selector: numSel },
+                { name: "comfort_max", selector: numSel },
+                { name: "eco_min", selector: numSel },
+                { name: "eco_max", selector: numSel },
               ],
             },
           ],
@@ -195,12 +195,22 @@ class AhcDualThermostatCard extends HTMLElement {
     return id && this._hass ? this._hass.states[id] : undefined;
   }
 
+  // Temperature unit of this HA installation (climate attributes are converted to it)
+  _unit() {
+    const cfg = this._hass && this._hass.config;
+    return (cfg && cfg.unit_system && cfg.unit_system.temperature) || "°C";
+  }
+
+  _isF() {
+    return this._unit() === "°F";
+  }
+
   // The card's range options can only narrow the helper's own range: set_value rejects values outside it
   _range(kind) {
     const s = this._st(this._config[kind]);
     const a = (s && s.attributes) || {};
-    const hMin = num(a.min, 12);
-    const hMax = num(a.max, 26);
+    const hMin = num(a.min, this._isF() ? 54 : 12);
+    const hMax = num(a.max, this._isF() ? 79 : 26);
     let min = Math.max(hMin, num(this._config[`${kind}_min`], hMin));
     let max = Math.min(hMax, num(this._config[`${kind}_max`], hMax));
     if (!(max > min)) {
@@ -550,6 +560,7 @@ class AhcDualThermostatCard extends HTMLElement {
     if (!this._built || !this._hass || !this._config) return;
     const c = this._config;
     const el = this._el;
+    const unit = this._unit();
     const incomplete = this._missing.length > 0;
     el.hint.classList.toggle("hidden", !incomplete);
     el.dial.classList.toggle("hidden", incomplete);
@@ -583,7 +594,7 @@ class AhcDualThermostatCard extends HTMLElement {
 
     // Compare TRV target with the helpers, with a tolerance of half the thermostat step
     // (TRV and helper may round differently)
-    const tStep = num(climate && climate.attributes.target_temp_step, 0.5);
+    const tStep = num(climate && climate.attributes.target_temp_step, this._isF() ? 1 : 0.5);
     const near = (a, b) => Math.abs(a - b) < tStep / 2;
     const t = num(target, NaN);
     let mode = "other";
@@ -594,7 +605,7 @@ class AhcDualThermostatCard extends HTMLElement {
       eco: [`${icon("leaf")}Eco active`, "var(--c-eco)"],
       comfort: [`${icon("weather-sunny")}Comfort active`, "var(--c-comfort)"],
       off: [unavailable ? "unavailable" : "Off", "var(--secondary-text-color)"],
-      other: [target != null ? `Target ${fmt(target)} °C` : "–", "var(--secondary-text-color)"],
+      other: [target != null ? `Target ${fmt(target)} ${unit}` : "–", "var(--secondary-text-color)"],
     }[mode];
     if (el.pill.innerHTML !== pill[0]) el.pill.innerHTML = pill[0];
     el.pill.style.setProperty("--accent", pill[1]);
@@ -621,11 +632,11 @@ class AhcDualThermostatCard extends HTMLElement {
 
     // Centre
     const cur = climate ? climate.attributes.current_temperature : null;
-    el.cur.innerHTML = `${fmt(cur)}<span class="unit">°C</span>`;
+    el.cur.innerHTML = `${fmt(cur)}<span class="unit">${unit}</span>`;
     const heating = !!climate && ["heating", "preheating"].includes(climate.attributes.hvac_action);
     el.sub.innerHTML = unavailable
       ? "Thermostat unavailable"
-      : `Target <b>${fmt(target)} °C</b> · ${heating ? `<span class="flame">${icon("fire")} heating</span>` : "idle"}`;
+      : `Target <b>${fmt(target)} ${unit}</b> · ${heating ? `<span class="flame">${icon("fire")} heating</span>` : "idle"}`;
 
     // Force eco button
     const fe = this._st(c.force_eco);
