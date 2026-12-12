@@ -4,6 +4,8 @@ A Home Assistant dashboard card in the style of the built-in thermostat card, wi
 half-circle sliders**: the upper half sets the **comfort** temperature, the lower half sets the
 **eco** temperature.
 
+![AHC Dual Thermostat Card](images/screenshot.png)
+
 This card is made for compatibility with the
 **[Advanced Heating Control](https://github.com/panhans/HomeAssistant/blob/main/blueprints/automation/panhans/advanced_heating_control.yaml)**
 blueprint by [panhans](https://github.com/panhans/HomeAssistant) (AHC). It is an independent
