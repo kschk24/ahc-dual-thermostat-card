@@ -639,13 +639,20 @@ class AhcDualThermostatCard extends HTMLElement {
       const { min, max } = this._range(kind);
       el.handle[kind].setAttribute("aria-valuemin", min);
       el.handle[kind].setAttribute("aria-valuemax", max);
-      el.handle[kind].setAttribute("aria-valuenow", v === null ? "" : v);
+      const label = kind === "comfort" ? "Comfort" : "Eco";
+      if (v === null) {
+        el.handle[kind].removeAttribute("aria-valuenow");
+        el.handle[kind].removeAttribute("aria-valuetext");
+      } else {
+        el.handle[kind].setAttribute("aria-valuenow", v);
+        el.handle[kind].setAttribute("aria-valuetext", `${label} ${fmt(v)} ${unit}`);
+      }
       const active = mode === kind || (mode !== "eco" && mode !== "comfort");
       const dragging = this._drag && this._drag.kind === kind;
       el.fill[kind].classList.toggle("inactive", !active && !dragging);
       el.handle[kind].classList.toggle("inactive", !active && !dragging);
       el.row[kind].classList.toggle("inactive", !active && !dragging);
-      const lbl = `${icon(kind === "comfort" ? "weather-sunny" : "leaf")}<span class="lbl-name">${kind === "comfort" ? "Comfort" : "Eco"} </span>${fmt(v)} °`;
+      const lbl = `${icon(kind === "comfort" ? "weather-sunny" : "leaf")}<span class="lbl-name">${label} </span>${fmt(v)} °`;
       this._html(el.lbl[kind], lbl);
     }
 
