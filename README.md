@@ -9,6 +9,9 @@ This card is made for compatibility with the
 blueprint by [panhans](https://github.com/panhans/HomeAssistant) (AHC). It is an independent
 project and not affiliated with AHC.
 
+- AHC discussion and documentation: [Home Assistant Community thread](https://community.home-assistant.io/t/advanced-heating-control/469873)
+- AHC blueprint source: [panhans/HomeAssistant on GitHub](https://github.com/panhans/HomeAssistant/blob/main/blueprints/automation/panhans/advanced_heating_control.yaml)
+
 ## Features
 
 - Upper half-circle: comfort temperature, lower half-circle: eco temperature
