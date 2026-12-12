@@ -1,0 +1,8 @@
+type: custom:ahc-dual-thermostat-card
+climate: climate.my_thermostat
+comfort: input_number.comfort_temperature
+eco: input_number.eco_temperature
+force_eco: input_boolean.force_eco
+valve: number.my_thermostat_valve_opening_degree
+grid_options:
+  columns: 12

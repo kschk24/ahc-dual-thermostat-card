@@ -1,0 +1,541 @@
+/*
+ * AHC Dual Thermostat Card
+ * Two half-circle sliders: top = comfort temperature, bottom = eco temperature.
+ * Both write directly to the helpers used by Advanced Heating Control.
+ * Configurable via the visual editor or YAML:
+ *
+ * type: custom:ahc-dual-thermostat-card
+ * climate: climate.my_thermostat                         (required)
+ * comfort: input_number.comfort_temperature              (required, input_number or number)
+ * eco: input_number.eco_temperature                      (required, input_number or number)
+ * force_eco: input_boolean.force_eco                     (optional, input_boolean or switch)
+ * valve: number.my_thermostat_valve_opening_degree       (optional, read-only; without it the footer shows only "Heating")
+ * name: Thermostat                                       (optional)
+ * comfort_min / comfort_max / eco_min / eco_max          (optional, default: helper min/max)
+ */
+
+const VERSION = "1.2.1";
+
+// Geometry (SVG user units)
+const CX = 160, CY = 160, R = 132, STROKE = 22, GAP = 9; // GAP in degrees at both ends of each half
+
+const rad = (d) => (d * Math.PI) / 180;
+const pt = (deg) => [CX + R * Math.cos(rad(deg)), CY + R * Math.sin(rad(deg))];
+
+// Comfort: top half, angle grows clockwise (screen) from left (180+GAP) to right (360-GAP)
+// Eco: bottom half, angle shrinks from left (180-GAP) to right (GAP)
+const ARCS = {
+  comfort: { start: 180 + GAP, end: 360 - GAP, sweep: 1 },
+  eco: { start: 180 - GAP, end: GAP, sweep: 0 },
+};
+
+function arcPath(kind, frac) {
+  const a = ARCS[kind];
+  const f = Math.max(0, Math.min(1, frac));
+  const endDeg = a.start + (a.end - a.start) * f;
+  const [x1, y1] = pt(a.start);
+  const [x2, y2] = pt(endDeg);
+  if (f <= 0.0001) return `M ${x1} ${y1}`;
+  return `M ${x1} ${y1} A ${R} ${R} 0 0 ${a.sweep} ${x2} ${y2}`;
+}
+
+function handlePos(kind, frac) {
+  const a = ARCS[kind];
+  return pt(a.start + (a.end - a.start) * Math.max(0, Math.min(1, frac)));
+}
+
+const icon = (name) => `<ha-icon icon="mdi:${name}"></ha-icon>`;
+
+const fmt = (v, digits = 1) =>
+  v === null || v === undefined || Number.isNaN(v)
+    ? "–"
+    : Number(v).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+class AhcDualThermostatCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._pending = {}; // kind -> {value, until}
+    this._drag = null;
+  }
+
+  setConfig(config) {
+    if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+    this._config = { name: "Thermostat", ...config };
+    this._missing = ["climate", "comfort", "eco"].filter((k) => !config[k]);
+    this._built = false;
+    if (this._hass) this._update();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._built) this._build();
+    this._update();
+  }
+
+  getCardSize() {
+    return 7;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
+
+  // Card picker: pick plausible entities from this installation (hass is passed by the card picker)
+  static getStubConfig(hass) {
+    const ids = Object.keys((hass && hass.states) || {});
+    const find = (domains, words) =>
+      ids.find((id) => domains.includes(id.split(".")[0]) && words.some((w) => id.toLowerCase().includes(w)));
+    const stub = { name: "Thermostat" };
+    const climate = ids.find((id) => id.startsWith("climate."));
+    const comfort = find(["input_number"], ["comfort", "komfort"]);
+    const eco = find(["input_number"], ["eco"]);
+    if (climate) stub.climate = climate;
+    if (comfort) stub.comfort = comfort;
+    if (eco) stub.eco = eco;
+    return stub;
+  }
+
+  // Visual editor (built-in form editor)
+  static getConfigForm() {
+    const ent = (domain) => ({ entity: { filter: { domain } } });
+    const num = { number: { mode: "box", step: 0.5, unit_of_measurement: "°C" } };
+    const labels = {
+      name: "Name",
+      climate: "Thermostat",
+      comfort: "Comfort temperature (upper slider)",
+      eco: "Eco temperature (lower slider)",
+      force_eco: "Force Eco (optional)",
+      valve: "Valve opening in % (optional)",
+      range: "Slider range (optional)",
+      comfort_min: "Comfort min",
+      comfort_max: "Comfort max",
+      eco_min: "Eco min",
+      eco_max: "Eco max",
+    };
+    const helpers = {
+      climate: "Provides room temperature, current target and whether it is heating.",
+      comfort: "The helper Advanced Heating Control uses as comfort temperature.",
+      eco: "The helper Advanced Heating Control uses as eco temperature.",
+      force_eco: "The switch set as \"Force Eco Temperature\" in AHC. Leave empty to hide the button.",
+      valve: "E.g. \"…_valve_opening_degree\" when AHC valve positioning is used. Leave empty to show only \"Heating\" while heating.",
+    };
+    return {
+      schema: [
+        { name: "name", selector: { text: {} } },
+        { name: "climate", required: true, selector: ent("climate") },
+        {
+          type: "grid",
+          name: "",
+          schema: [
+            { name: "comfort", required: true, selector: ent(["input_number", "number"]) },
+            { name: "eco", required: true, selector: ent(["input_number", "number"]) },
+          ],
+        },
+        { name: "force_eco", selector: ent(["input_boolean", "switch"]) },
+        { name: "valve", selector: ent(["number", "sensor", "input_number"]) },
+        {
+          type: "expandable",
+          name: "range",
+          title: "Slider range (optional)",
+          flatten: true,
+          schema: [
+            {
+              type: "grid",
+              name: "",
+              schema: [
+                { name: "comfort_min", selector: num },
+                { name: "comfort_max", selector: num },
+                { name: "eco_min", selector: num },
+                { name: "eco_max", selector: num },
+              ],
+            },
+          ],
+        },
+      ],
+      computeLabel: (schema) => labels[schema.name],
+      computeHelper: (schema) => helpers[schema.name],
+      assertConfig: (config) => {
+        for (const k of ["climate", "comfort", "eco", "force_eco", "valve", "name"]) {
+          if (config[k] !== undefined && typeof config[k] !== "string") throw new Error(`'${k}' must be a string`);
+        }
+      },
+    };
+  }
+
+  // ---------- helpers ----------
+  _st(id) {
+    return id && this._hass ? this._hass.states[id] : undefined;
+  }
+
+  _range(kind) {
+    const s = this._st(this._config[kind]);
+    const a = (s && s.attributes) || {};
+    const min = Number(this._config[`${kind}_min`] ?? a.min ?? 12);
+    const max = Number(this._config[`${kind}_max`] ?? a.max ?? 26);
+    const step = Number(a.step ?? 0.5);
+    return { min, max, step };
+  }
+
+  _value(kind) {
+    const p = this._pending[kind];
+    if (p && Date.now() < p.until) return p.value;
+    const s = this._st(this._config[kind]);
+    const v = s ? parseFloat(s.state) : NaN;
+    return Number.isNaN(v) ? null : v;
+  }
+
+  _frac(kind, v) {
+    const { min, max } = this._range(kind);
+    if (v === null) return 0;
+    return (v - min) / (max - min);
+  }
+
+  _snap(kind, v) {
+    const { min, max, step } = this._range(kind);
+    const s = Math.round((v - min) / step) * step + min;
+    return Math.min(max, Math.max(min, Math.round(s * 100) / 100));
+  }
+
+  // ---------- DOM ----------
+  _build() {
+    const ring = (kind) => `
+      <path class="track ${kind}" d="${arcPath(kind, 1)}"></path>
+      <path class="fill ${kind}" id="fill-${kind}" d=""></path>
+      <path class="hit" data-kind="${kind}" d="${arcPath(kind, 1)}"></path>
+      <g class="handle ${kind}" id="handle-${kind}" data-kind="${kind}" tabindex="0" role="slider"
+         aria-label="${kind === "comfort" ? "Comfort temperature" : "Eco temperature"}">
+        <circle r="${STROKE / 2 + 4}"></circle>
+      </g>`;
+
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { --c-comfort: var(--state-climate-heat-color, #ff8100); --c-eco: var(--green-color, #4caf50); }
+        ha-card { padding: 12px 16px 16px; box-sizing: border-box; height: 100%; }
+        .head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+        .name { font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+        .mode-pill { font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 12px;
+          background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+        .dial { position: relative; width: 100%; max-width: 330px; margin: 4px auto 0; aspect-ratio: 1; touch-action: none; user-select: none; -webkit-user-select: none; }
+        svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+        .track, .fill, .hit { fill: none; stroke-linecap: round; }
+        .track { stroke-width: ${STROKE}; opacity: .18; }
+        .track.comfort, .fill.comfort { stroke: var(--c-comfort); }
+        .track.eco, .fill.eco { stroke: var(--c-eco); }
+        .fill { stroke-width: ${STROKE}; transition: opacity .3s; }
+        .hit { stroke: transparent; stroke-width: ${STROKE + 26}; cursor: pointer; pointer-events: stroke; }
+        .handle { cursor: grab; outline: none; transition: opacity .3s; }
+        .handle circle { fill: #fff; stroke-width: 3; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+        .handle.comfort circle { stroke: var(--c-comfort); }
+        .handle.eco circle { stroke: var(--c-eco); }
+        .handle:focus-visible circle { stroke-width: 5; }
+        .inactive { opacity: .45; }
+        .dragging .handle { cursor: grabbing; }
+
+        .center { position: absolute; inset: 15%; display: flex; flex-direction: column; align-items: center;
+          justify-content: center; gap: 2px; pointer-events: none; text-align: center; }
+        .setrow { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
+        .setrow .lbl { font-size: 13px; font-weight: 500; min-width: 92px; }
+        .setrow.comfort .lbl { color: var(--c-comfort); }
+        .setrow.eco .lbl { color: var(--c-eco); }
+        .setrow.inactive { opacity: .55; }
+        button.pm { width: 28px; height: 28px; border-radius: 50%; border: none; cursor: pointer; font-size: 18px; line-height: 28px;
+          padding: 0; color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
+        button.pm:active { transform: scale(.92); }
+        .big { font-size: clamp(36px, 13vw, 54px); font-weight: 400; line-height: 1.05; color: var(--primary-text-color); margin-top: 6px; }
+        .big .unit { font-size: .45em; vertical-align: top; margin-left: 2px; color: var(--secondary-text-color); }
+        .sub { font-size: 13px; color: var(--secondary-text-color); margin-bottom: 6px; }
+        .sub b { color: var(--primary-text-color); font-weight: 500; }
+        .flame { color: var(--c-comfort); }
+
+        .foot { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+        button.eco-btn { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 20px;
+          border: none; cursor: pointer; font: inherit; font-size: 14px; font-weight: 500; color: var(--primary-text-color);
+          background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); transition: background .2s, color .2s; }
+        button.eco-btn.on { background: var(--c-eco); color: #fff; }
+        .valve { flex: 1; min-width: 0; }
+        .valve .row { display: flex; justify-content: space-between; font-size: 13px; color: var(--secondary-text-color); margin-bottom: 4px; }
+        .valve .row b { color: var(--primary-text-color); font-weight: 500; }
+        .bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--c-comfort) 18%, transparent); overflow: hidden; }
+        .bar > div { height: 100%; width: 0; background: var(--c-comfort); border-radius: 4px; transition: width .6s; }
+        .hidden { display: none !important; }
+        ha-icon { --mdc-icon-size: 1.15em; vertical-align: -0.2em; }
+        .mode-pill ha-icon, .lbl ha-icon { margin-right: 3px; }
+        .heat-chip { flex: 1; text-align: right; font-size: 14px; font-weight: 500; color: var(--c-comfort); }
+        .hint { padding: 24px 8px; text-align: center; color: var(--secondary-text-color); font-size: 14px; }
+        .warn { text-align: center; font-size: 13px; color: var(--error-color, #db4437); margin-top: 4px; }
+      </style>
+      <ha-card>
+        <div class="head"><span class="name" id="name"></span><span class="mode-pill" id="pill"></span></div>
+        <div class="dial" id="dial">
+          <svg viewBox="0 0 320 320" id="svg">${ring("comfort")}${ring("eco")}</svg>
+          <div class="center">
+            <div class="setrow comfort" id="row-comfort">
+              <button class="pm" data-kind="comfort" data-dir="-1" aria-label="Comfort down">−</button>
+              <span class="lbl" id="lbl-comfort"></span>
+              <button class="pm" data-kind="comfort" data-dir="1" aria-label="Comfort up">+</button>
+            </div>
+            <div class="big" id="cur"></div>
+            <div class="sub" id="sub"></div>
+            <div class="setrow eco" id="row-eco">
+              <button class="pm" data-kind="eco" data-dir="-1" aria-label="Eco down">−</button>
+              <span class="lbl" id="lbl-eco"></span>
+              <button class="pm" data-kind="eco" data-dir="1" aria-label="Eco up">+</button>
+            </div>
+          </div>
+        </div>
+        <div class="foot">
+          <button class="eco-btn" id="ecobtn">${icon("leaf")}<span id="ecobtn-txt">Force Eco</span></button>
+          <div class="valve" id="valve">
+            <div class="row"><span>Valve opening</span><b id="valve-txt">–</b></div>
+            <div class="bar"><div id="valve-bar"></div></div>
+          </div>
+          <div class="heat-chip" id="heatchip">${icon("fire")} Heating</div>
+        </div>
+        <div class="hint hidden" id="hint"></div>
+        <div class="warn hidden" id="warn"></div>
+      </ha-card>`;
+
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    this._el = {
+      name: $("name"), pill: $("pill"), dial: $("dial"), svg: $("svg"), cur: $("cur"), sub: $("sub"),
+      warn: $("warn"), ecobtn: $("ecobtn"), ecobtnTxt: $("ecobtn-txt"), valve: $("valve"),
+      valveTxt: $("valve-txt"), valveBar: $("valve-bar"), heatchip: $("heatchip"), hint: $("hint"),
+      head: this.shadowRoot.querySelector(".head"), foot: this.shadowRoot.querySelector(".foot"),
+      fill: { comfort: $("fill-comfort"), eco: $("fill-eco") },
+      handle: { comfort: $("handle-comfort"), eco: $("handle-eco") },
+      lbl: { comfort: $("lbl-comfort"), eco: $("lbl-eco") },
+      row: { comfort: $("row-comfort"), eco: $("row-eco") },
+    };
+
+    // Drag on the rings
+    const svg = this._el.svg;
+    svg.addEventListener("pointerdown", (e) => this._onDown(e));
+    svg.addEventListener("pointermove", (e) => this._onMove(e));
+    svg.addEventListener("pointerup", (e) => this._onUp(e));
+    svg.addEventListener("pointercancel", (e) => this._onUp(e));
+
+    // Keyboard on handles
+    for (const kind of ["comfort", "eco"]) {
+      this._el.handle[kind].addEventListener("keydown", (e) => {
+        const dir = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+        if (!dir) return;
+        e.preventDefault();
+        this._stepBy(kind, dir);
+      });
+    }
+
+    // +/- buttons
+    this.shadowRoot.querySelectorAll("button.pm").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._stepBy(b.dataset.kind, Number(b.dataset.dir));
+      })
+    );
+
+    this._el.ecobtn.addEventListener("click", () => {
+      if (!this._config.force_eco) return;
+      const id = this._config.force_eco;
+      this._hass.callService(id.split(".")[0], "toggle", { entity_id: id });
+    });
+
+    this._built = true;
+  }
+
+  // ---------- interaction ----------
+  _kindFromEvent(e) {
+    const t = e.target.closest("[data-kind]");
+    if (t) return t.dataset.kind;
+    return null;
+  }
+
+  _svgPoint(e) {
+    const r = this._el.svg.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * 320, ((e.clientY - r.top) / r.height) * 320];
+  }
+
+  _fracFromPoint(kind, x, y) {
+    let deg = (Math.atan2(y - CY, x - CX) * 180) / Math.PI;
+    if (deg < 0) deg += 360;
+    const a = ARCS[kind];
+    if (kind === "comfort") {
+      if (deg < 180) return deg < 90 ? 1 : 0; // pointer below centre: clamp to nearest end
+      return (deg - a.start) / (a.end - a.start);
+    }
+    if (deg > 180) return deg > 270 ? 1 : 0;
+    return (a.start - deg) / (a.start - a.end);
+  }
+
+  _onDown(e) {
+    const kind = this._kindFromEvent(e);
+    if (!kind || !this._st(this._config[kind])) return;
+    e.preventDefault();
+    this._el.svg.setPointerCapture(e.pointerId);
+    this._drag = { kind, id: e.pointerId, start: this._value(kind) };
+    this._el.dial.classList.add("dragging");
+    this._onMove(e);
+  }
+
+  _onMove(e) {
+    if (!this._drag || e.pointerId !== this._drag.id) return;
+    const { kind } = this._drag;
+    const [x, y] = this._svgPoint(e);
+    const { min, max } = this._range(kind);
+    const f = Math.max(0, Math.min(1, this._fracFromPoint(kind, x, y)));
+    const v = this._snap(kind, min + f * (max - min));
+    this._pending[kind] = { value: v, until: Date.now() + 60000 };
+    this._update();
+  }
+
+  _onUp(e) {
+    if (!this._drag || e.pointerId !== this._drag.id) return;
+    const { kind, start } = this._drag;
+    this._drag = null;
+    this._el.dial.classList.remove("dragging");
+    const p = this._pending[kind];
+    if (p && p.value !== start) this._commit(kind, p.value);
+    else delete this._pending[kind];
+    this._update();
+  }
+
+  _stepBy(kind, dir) {
+    const cur = this._value(kind);
+    if (cur === null) return;
+    const { step } = this._range(kind);
+    const v = this._snap(kind, cur + dir * step);
+    this._pending[kind] = { value: v, until: Date.now() + 60000 };
+    this._update();
+    clearTimeout(this._stepTimer?.[kind]);
+    this._stepTimer = this._stepTimer || {};
+    // Collect quick +/- taps into one service call
+    this._stepTimer[kind] = setTimeout(() => this._commit(kind, this._pending[kind].value), 700);
+  }
+
+  _commit(kind, value) {
+    this._pending[kind] = { value, until: Date.now() + 8000 };
+    this._hass
+      .callService(this._config[kind].split(".")[0], "set_value", { entity_id: this._config[kind], value })
+      .catch((err) => {
+        delete this._pending[kind];
+        this._showWarn(`Could not set ${kind === "comfort" ? "comfort" : "eco"}: ${err.message || err}`);
+        this._update();
+      });
+  }
+
+  _showWarn(msg) {
+    this._el.warn.textContent = msg;
+    this._el.warn.classList.remove("hidden");
+    clearTimeout(this._warnTimer);
+    this._warnTimer = setTimeout(() => this._el.warn.classList.add("hidden"), 6000);
+  }
+
+  // ---------- render ----------
+  _update() {
+    if (!this._built || !this._hass || !this._config) return;
+    const c = this._config;
+    const el = this._el;
+    const incomplete = this._missing.length > 0;
+    el.hint.classList.toggle("hidden", !incomplete);
+    el.dial.classList.toggle("hidden", incomplete);
+    el.foot.classList.toggle("hidden", incomplete);
+    el.pill.classList.toggle("hidden", incomplete);
+    el.name.textContent = c.name;
+    if (incomplete) {
+      const n = { climate: "thermostat", comfort: "comfort helper", eco: "eco helper" };
+      el.hint.textContent = `Please select: ${this._missing.map((k) => n[k]).join(", ")}`;
+      return;
+    }
+    const climate = this._st(c.climate);
+
+    // Drop pending values once HA reports them
+    for (const kind of ["comfort", "eco"]) {
+      const p = this._pending[kind];
+      if (!p || (this._drag && this._drag.kind === kind)) continue;
+      const s = this._st(c[kind]);
+      if (s && parseFloat(s.state) === p.value) delete this._pending[kind];
+    }
+
+    const comfort = this._value("comfort");
+    const eco = this._value("eco");
+    const realComfort = parseFloat(this._st(c.comfort)?.state);
+    const realEco = parseFloat(this._st(c.eco)?.state);
+    const target = climate ? climate.attributes.temperature : undefined;
+    const off = !climate || climate.state === "off";
+    const unavailable = !climate || ["unavailable", "unknown"].includes(climate.state);
+
+    // Same logic as the status markdown: compare TRV target with the helpers
+    let mode = "other";
+    if (off) mode = "off";
+    else if (target != null && Number(target) === realEco && realEco !== realComfort) mode = "eco";
+    else if (target != null && Number(target) === realComfort) mode = "comfort";
+
+    el.name.textContent = c.name;
+    const pill = {
+      eco: [`${icon("leaf")}Eco active`, "var(--c-eco)"],
+      comfort: [`${icon("weather-sunny")}Comfort active`, "var(--c-comfort)"],
+      off: [unavailable ? "unavailable" : "Off", "var(--secondary-text-color)"],
+      other: [target != null ? `Target ${fmt(target)} °C` : "–", "var(--secondary-text-color)"],
+    }[mode];
+    if (el.pill.innerHTML !== pill[0]) el.pill.innerHTML = pill[0];
+    el.pill.style.setProperty("--accent", pill[1]);
+
+    // Rings
+    for (const kind of ["comfort", "eco"]) {
+      const v = kind === "comfort" ? comfort : eco;
+      const f = this._frac(kind, v);
+      el.fill[kind].setAttribute("d", arcPath(kind, f));
+      const [hx, hy] = handlePos(kind, f);
+      el.handle[kind].setAttribute("transform", `translate(${hx} ${hy})`);
+      const { min, max } = this._range(kind);
+      el.handle[kind].setAttribute("aria-valuemin", min);
+      el.handle[kind].setAttribute("aria-valuemax", max);
+      el.handle[kind].setAttribute("aria-valuenow", v ?? "");
+      const active = mode === kind || (mode !== "eco" && mode !== "comfort");
+      const dragging = this._drag && this._drag.kind === kind;
+      el.fill[kind].classList.toggle("inactive", !active && !dragging);
+      el.handle[kind].classList.toggle("inactive", !active && !dragging);
+      el.row[kind].classList.toggle("inactive", !active && !dragging);
+      const lbl = `${icon(kind === "comfort" ? "weather-sunny" : "leaf")}${kind === "comfort" ? "Comfort" : "Eco"} ${fmt(v)} °`;
+      if (el.lbl[kind].innerHTML !== lbl) el.lbl[kind].innerHTML = lbl;
+    }
+
+    // Centre
+    const cur = climate ? climate.attributes.current_temperature : null;
+    el.cur.innerHTML = `${fmt(cur)}<span class="unit">°C</span>`;
+    const heating = climate && climate.attributes.hvac_action === "heating";
+    el.sub.innerHTML = unavailable
+      ? "Thermostat unavailable"
+      : `Target <b>${fmt(target)} °C</b> · ${heating ? `<span class="flame">${icon("fire")} heating</span>` : "idle"}`;
+
+    // Force eco button
+    const fe = this._st(c.force_eco);
+    el.ecobtn.classList.toggle("hidden", !fe);
+    if (fe) {
+      el.ecobtn.classList.toggle("on", fe.state === "on");
+      el.ecobtnTxt.textContent = fe.state === "on" ? "Eco Forced" : "Force Eco";
+      el.ecobtn.setAttribute("aria-pressed", fe.state === "on");
+    }
+
+    // Valve (read-only, written by AHC valve positioning)
+    const vs = this._st(c.valve);
+    el.valve.classList.toggle("hidden", !vs);
+    // Without a valve entity: show only "Heating" while heating, otherwise nothing
+    el.heatchip.classList.toggle("hidden", !!vs || !heating);
+    if (vs) {
+      const vp = parseFloat(vs.state);
+      const ok = !Number.isNaN(vp);
+      el.valveTxt.textContent = ok ? `${Math.round(vp)} %` : "–";
+      el.valveBar.style.width = ok ? `${Math.max(0, Math.min(100, vp))}%` : "0";
+    }
+  }
+}
+
+customElements.define("ahc-dual-thermostat-card", AhcDualThermostatCard);
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: "ahc-dual-thermostat-card",
+  name: "AHC Dual Thermostat",
+  description: "Comfort (top) and eco (bottom) temperature as two half-circle sliders for Advanced Heating Control",
+  preview: false,
+});
+console.info(`%c AHC-DUAL-THERMOSTAT %c ${VERSION} `, "background:#ff8100;color:#fff", "background:#4caf50;color:#fff");
