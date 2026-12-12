@@ -63,8 +63,10 @@ class AhcDualThermostatCard extends HTMLElement {
     if (!config || typeof config !== "object") throw new Error("Invalid configuration");
     this._config = { name: "Thermostat", ...config };
     this._missing = ["climate", "comfort", "eco"].filter((k) => !config[k]);
-    this._built = false;
-    if (this._hass) this._update();
+    if (this._hass) {
+      if (!this._built) this._build();
+      this._update();
+    }
   }
 
   set hass(hass) {
@@ -314,6 +316,7 @@ class AhcDualThermostatCard extends HTMLElement {
     svg.addEventListener("pointermove", (e) => this._onMove(e));
     svg.addEventListener("pointerup", (e) => this._onUp(e));
     svg.addEventListener("pointercancel", (e) => this._onUp(e));
+    svg.addEventListener("lostpointercapture", (e) => this._onUp(e));
 
     // Keyboard on handles
     for (const kind of ["comfort", "eco"]) {
@@ -367,8 +370,11 @@ class AhcDualThermostatCard extends HTMLElement {
   }
 
   _onDown(e) {
-    const kind = this._kindFromEvent(e);
-    if (!kind || !this._st(this._config[kind])) return;
+    if (this._drag || !this._kindFromEvent(e)) return;
+    // Touch areas overlap near the ring ends: pick the ring by position, not by hit element
+    const [, y] = this._svgPoint(e);
+    const kind = y < CY ? "comfort" : "eco";
+    if (!this._st(this._config[kind])) return;
     e.preventDefault();
     this._el.svg.setPointerCapture(e.pointerId);
     this._drag = { kind, id: e.pointerId, start: this._value(kind) };
@@ -408,7 +414,11 @@ class AhcDualThermostatCard extends HTMLElement {
     clearTimeout(this._stepTimer?.[kind]);
     this._stepTimer = this._stepTimer || {};
     // Collect quick +/- taps into one service call
-    this._stepTimer[kind] = setTimeout(() => this._commit(kind, this._pending[kind].value), 700);
+    this._stepTimer[kind] = setTimeout(() => {
+      // Pending is dropped when HA already has this value (e.g. + at max, or + then -)
+      const p = this._pending[kind];
+      if (p) this._commit(kind, p.value);
+    }, 700);
   }
 
   _commit(kind, value) {
