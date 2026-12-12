@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0
+
+### Changed
+
+- Live preview in the card picker ("Add to dashboard" > "By card") instead of a text description
+- Until thermostat or helpers are selected, the card shows sample values and a hint what is still
+  missing, instead of an empty hint. Changes made on sample values are not sent to Home Assistant
+- The card picker search also finds the card with terms like "heating", "climate", "radiator",
+  "TRV", "eco" or "comfort"
+- The automatic entity selection for a new card prefers entities not used on the dashboard yet
+
 ## 1.3.0
 
 ### Changed

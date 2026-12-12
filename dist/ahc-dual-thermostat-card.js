@@ -14,7 +14,7 @@
  * comfort_min / comfort_max / eco_min / eco_max          (optional, narrows the helper min/max)
  */
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 
 // Geometry (SVG user units)
 const CX = 160, CY = 160, R = 132, STROKE = 22, GAP = 9; // GAP in degrees at both ends of each half
@@ -56,6 +56,20 @@ const num = (v, fallback) => {
 
 const RANGE_KEYS = ["comfort_min", "comfort_max", "eco_min", "eco_max"];
 
+// Sample entities shown while thermostat or helpers are not set yet (card picker preview, new card).
+// They never reach Home Assistant: changes stay local to the card.
+const DEMO_PREFIX = "demo.ahc_";
+const DEMO_IDS = { climate: `${DEMO_PREFIX}climate`, comfort: `${DEMO_PREFIX}comfort`, eco: `${DEMO_PREFIX}eco` };
+const DEMO_STATES = {
+  [DEMO_IDS.climate]: {
+    state: "heat",
+    attributes: { friendly_name: "Thermostat", temperature: 21, current_temperature: 20.5, hvac_action: "heating", target_temp_step: 0.5 },
+  },
+  [DEMO_IDS.comfort]: { state: "21", attributes: { min: 12, max: 26, step: 0.5 } },
+  [DEMO_IDS.eco]: { state: "18", attributes: { min: 12, max: 26, step: 0.5 } },
+};
+const isDemo = (id) => typeof id === "string" && id.indexOf(DEMO_PREFIX) === 0;
+
 const icon = (name) => `<ha-icon icon="mdi:${name}"></ha-icon>`;
 
 const fmt = (v, digits = 1) =>
@@ -84,6 +98,8 @@ class AhcDualThermostatCard extends HTMLElement {
     }
     this._config = { ...config };
     this._missing = ["climate", "comfort", "eco"].filter((k) => !config[k]);
+    // Missing required entities are replaced by sample ones, so the card still shows its dial
+    for (const k of this._missing) this._config[k] = DEMO_IDS[k];
     if (this._hass) {
       if (!this._built) this._build();
       this._update();
@@ -117,14 +133,24 @@ class AhcDualThermostatCard extends HTMLElement {
   }
 
   // Card picker: pick plausible entities from this installation (hass is passed by the card picker)
-  static getStubConfig(hass) {
-    const ids = Object.keys((hass && hass.states) || {});
-    const find = (domains, words) =>
-      ids.find((id) => domains.includes(id.split(".")[0]) && words.some((w) => id.toLowerCase().includes(w)));
+  // Card picker: pick plausible entities from this installation. The picker passes hass and the
+  // entities not used on the dashboard yet (preferred), then all entities.
+  static getStubConfig(hass, entities, entitiesFallback) {
+    const all = Object.keys((hass && hass.states) || {});
+    const lists = [entities, entitiesFallback, all].filter((l) => Array.isArray(l) && l.length);
+    const pick = (domains, words) => {
+      for (const list of lists) {
+        const hit = list.find(
+          (id) => domains.indexOf(id.split(".")[0]) !== -1 && (!words || words.some((w) => id.toLowerCase().indexOf(w) !== -1))
+        );
+        if (hit) return hit;
+      }
+      return undefined;
+    };
     const stub = {};
-    const climate = ids.find((id) => id.startsWith("climate."));
-    const comfort = find(["input_number"], ["comfort", "komfort"]);
-    const eco = find(["input_number"], ["eco"]);
+    const climate = pick(["climate"]);
+    const comfort = pick(["input_number"], ["comfort", "komfort"]);
+    const eco = pick(["input_number"], ["eco"]);
     if (climate) stub.climate = climate;
     if (comfort) stub.comfort = comfort;
     if (eco) stub.eco = eco;
@@ -200,6 +226,7 @@ class AhcDualThermostatCard extends HTMLElement {
 
   // ---------- helpers ----------
   _st(id) {
+    if (isDemo(id)) return DEMO_STATES[id];
     return id && this._hass ? this._hass.states[id] : undefined;
   }
 
@@ -337,7 +364,7 @@ class AhcDualThermostatCard extends HTMLElement {
         ha-icon { --mdc-icon-size: 1.15em; vertical-align: -0.2em; }
         .mode-pill ha-icon, .lbl ha-icon { margin-right: 3px; }
         .heat-chip { flex: 1; text-align: right; font-size: 14px; font-weight: 500; color: var(--c-comfort); }
-        .hint { padding: 24px 8px; text-align: center; color: var(--secondary-text-color); font-size: 14px; }
+        .hint { padding: 8px 8px 0; text-align: center; color: var(--secondary-text-color); font-size: 13px; }
         .warn { text-align: center; font-size: 13px; color: var(--error-color, #db4437); margin-top: 4px; }
       </style>
       <ha-card>
@@ -565,6 +592,7 @@ class AhcDualThermostatCard extends HTMLElement {
 
   _commit(kind, value) {
     this._pending[kind] = { value, until: Date.now() + 8000 };
+    if (isDemo(this._config[kind])) return; // sample entity: show the change, send nothing
     this._hass
       .callService(this._config[kind].split(".")[0], "set_value", { entity_id: this._config[kind], value })
       .catch((err) => {
@@ -594,18 +622,15 @@ class AhcDualThermostatCard extends HTMLElement {
     const c = this._config;
     const el = this._el;
     const unit = this._unit();
+    // Missing entities: the dial runs on sample values, with a hint what is still to select
     const incomplete = this._missing.length > 0;
     el.hint.classList.toggle("hidden", !incomplete);
-    el.dial.classList.toggle("hidden", incomplete);
-    el.foot.classList.toggle("hidden", incomplete);
-    el.pill.classList.toggle("hidden", incomplete);
-    const climate = this._st(c.climate);
-    el.name.textContent = c.name || (climate && climate.attributes.friendly_name) || "Thermostat";
     if (incomplete) {
       const n = { climate: "thermostat", comfort: "comfort helper", eco: "eco helper" };
-      el.hint.textContent = `Please select: ${this._missing.map((k) => n[k]).join(", ")}`;
-      return;
+      el.hint.textContent = `Sample values. Please select: ${this._missing.map((k) => n[k]).join(", ")}`;
     }
+    const climate = this._st(c.climate);
+    el.name.textContent = c.name || (climate && climate.attributes.friendly_name) || "Thermostat";
 
     // Drop pending values once HA reports them, or once they expired
     for (const kind of ["comfort", "eco"]) {
@@ -711,8 +736,11 @@ if (!customElements.get("ahc-dual-thermostat-card")) {
   window.customCards.push({
     type: "ahc-dual-thermostat-card",
     name: "AHC Dual Thermostat",
-    description: "Comfort (top) and eco (bottom) temperature as two half-circle sliders for Advanced Heating Control",
-    preview: false,
+    // The card picker searches type, name and description only, so the search terms live here
+    description:
+      "Thermostat card with two half-circle sliders: comfort (top) and eco (bottom) temperature. " +
+      "For the Advanced Heating Control (AHC) blueprint. Heating, climate, radiator, TRV, valve, Force Eco.",
+    preview: true,
   });
   console.info(`%c AHC-DUAL-THERMOSTAT %c ${VERSION} `, "background:#ff8100;color:#fff", "background:#4caf50;color:#fff");
 }

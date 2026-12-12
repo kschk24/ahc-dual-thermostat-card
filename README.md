@@ -61,7 +61,7 @@ write it to the wrong helper.
 1. Copy `dist/ahc-dual-thermostat-card.js` to `<config>/www/`.
    If the `www` folder did not exist before, restart Home Assistant once.
 2. Go to **Settings > Dashboards > ... > Resources > Add resource**:
-   - URL: `/local/ahc-dual-thermostat-card.js?v=1.3.0`
+   - URL: `/local/ahc-dual-thermostat-card.js?v=1.4.0`
    - Type: **JavaScript module**
 3. Hard-reload the browser (`Ctrl+Shift+R`). In the Companion app use
    **Settings > Companion App > Debugging > Reset frontend cache**.
@@ -72,9 +72,10 @@ After updating the file manually, increase the number after `?v=` so browsers lo
 
 ### Visual editor
 
-Edit a dashboard, add a card and search for **AHC Dual Thermostat**. Thermostat, comfort and eco
-helpers are pre-selected when suitable entities are found. Until all required fields are set,
-the card shows a short hint instead of an error.
+Edit a dashboard, add a card and search for **AHC Dual Thermostat** (or e.g. "thermostat",
+"heating", "eco"). The card picker shows a live preview. Thermostat, comfort and eco helpers are
+pre-selected when suitable entities are found. Until all required fields are set, the card shows
+sample values and a short hint what is still missing; nothing is sent to Home Assistant then.
 
 ### YAML
 
