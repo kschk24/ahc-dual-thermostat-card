@@ -22,6 +22,9 @@ const CX = 160, CY = 160, R = 132, STROKE = 22, GAP = 9; // GAP in degrees at bo
 // Touch: a drag starts only after a short hold, so swipes still scroll the page (like HA's thermostat)
 const PRESS_MS = 250, PRESS_SLOP = 10; // hold time in ms, allowed movement in px before the drag starts
 
+// Dial width in px below which the centre switches to smaller sizes (classes sm / xs)
+const SIZE_SM = 300, SIZE_XS = 250;
+
 const rad = (d) => (d * Math.PI) / 180;
 const pt = (deg) => [CX + R * Math.cos(rad(deg)), CY + R * Math.sin(rad(deg))];
 
@@ -273,11 +276,21 @@ class AhcDualThermostatCard extends HTMLElement {
         button.pm { width: 28px; height: 28px; border-radius: 50%; border: none; cursor: pointer; font-size: 18px; line-height: 28px;
           padding: 0; color: var(--primary-text-color); background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); }
         button.pm:active { transform: scale(.92); }
-        .big { font-size: clamp(36px, 13vw, 54px); font-weight: 400; line-height: 1.05; color: var(--primary-text-color); margin-top: 6px; }
+        .big { font-size: 54px; font-weight: 400; line-height: 1.05; color: var(--primary-text-color); margin-top: 6px; }
         .big .unit { font-size: .45em; vertical-align: top; margin-left: 2px; color: var(--secondary-text-color); }
         .sub { font-size: 13px; color: var(--secondary-text-color); margin-bottom: 6px; }
         .sub b { color: var(--primary-text-color); font-weight: 500; }
         .flame { color: var(--c-comfort); }
+
+        /* Narrow cards: smaller centre so the -/+ rows stay inside the ring */
+        .dial.sm .setrow .lbl { font-size: 12px; min-width: 76px; }
+        .dial.sm button.pm, .dial.xs button.pm { width: 24px; height: 24px; line-height: 24px; font-size: 16px; }
+        .dial.sm .big { font-size: 44px; }
+        .dial.xs .setrow { gap: 3px; }
+        .dial.xs .setrow .lbl { font-size: 12px; min-width: 0; }
+        .dial.xs .lbl-name { display: none; }
+        .dial.xs .big { font-size: 34px; margin-top: 2px; }
+        .dial.xs .sub { font-size: 12px; margin-bottom: 2px; }
 
         .foot { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
         button.eco-btn { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; border-radius: 20px;
@@ -376,6 +389,15 @@ class AhcDualThermostatCard extends HTMLElement {
         .callService(id.split(".")[0], "toggle", { entity_id: id })
         .catch((err) => this._showWarn(`Could not toggle Force Eco: ${err.message || err}`));
     });
+
+    // Size classes from the dial width (same idea as HA's thermostat)
+    if (window.ResizeObserver) {
+      new ResizeObserver((entries) => {
+        const w = entries[0].contentRect.width;
+        this._el.dial.classList.toggle("sm", w >= SIZE_XS && w < SIZE_SM);
+        this._el.dial.classList.toggle("xs", w < SIZE_XS);
+      }).observe(this._el.dial);
+    }
 
     this._built = true;
   }
@@ -580,7 +602,7 @@ class AhcDualThermostatCard extends HTMLElement {
       el.fill[kind].classList.toggle("inactive", !active && !dragging);
       el.handle[kind].classList.toggle("inactive", !active && !dragging);
       el.row[kind].classList.toggle("inactive", !active && !dragging);
-      const lbl = `${icon(kind === "comfort" ? "weather-sunny" : "leaf")}${kind === "comfort" ? "Comfort" : "Eco"} ${fmt(v)} °`;
+      const lbl = `${icon(kind === "comfort" ? "weather-sunny" : "leaf")}<span class="lbl-name">${kind === "comfort" ? "Comfort" : "Eco"} </span>${fmt(v)} °`;
       if (el.lbl[kind].innerHTML !== lbl) el.lbl[kind].innerHTML = lbl;
     }
 
