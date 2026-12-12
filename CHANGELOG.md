@@ -4,8 +4,9 @@
 
 ### Changed
 
-- Touch screens: a slider moves only after a short hold (about 0.25 s), like Home Assistant's own
-  thermostat card. Swiping over the card scrolls the page. Mouse and pen stay instant
+- Touch screens: dragging a ring starts at once, while swiping anywhere else on the card scrolls
+  the page. Touch uses touch events (like Home Assistant's own slider), which fixes dragging on
+  iPhone / iPad (Safari and the Companion app)
 - Narrow cards (e.g. half width in a sections view) get a smaller centre, so the -/+ rows no longer
   overlap the ring
 - Uses the temperature unit of Home Assistant (°C or °F) instead of a fixed °C

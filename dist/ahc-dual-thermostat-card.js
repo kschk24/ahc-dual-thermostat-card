@@ -19,9 +19,6 @@ const VERSION = "1.3.0";
 // Geometry (SVG user units)
 const CX = 160, CY = 160, R = 132, STROKE = 22, GAP = 9; // GAP in degrees at both ends of each half
 
-// Touch: a drag starts only after a short hold, so swipes still scroll the page (like HA's thermostat)
-const PRESS_MS = 250, PRESS_SLOP = 10; // hold time in ms, allowed movement in px before the drag starts
-
 // Dial width in px below which the centre switches to smaller sizes (classes sm / xs)
 const SIZE_SM = 300, SIZE_XS = 250;
 
@@ -72,7 +69,6 @@ class AhcDualThermostatCard extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._pending = {}; // kind -> {value, until}
     this._drag = null;
-    this._press = null;
   }
 
   setConfig(config) {
@@ -280,6 +276,8 @@ class AhcDualThermostatCard extends HTMLElement {
         .track.eco, .fill.eco { stroke: var(--c-eco); }
         .fill { stroke-width: ${STROKE}; transition: opacity .3s; }
         .hit { stroke: transparent; stroke-width: ${STROKE + 26}; cursor: pointer; pointer-events: stroke; }
+        /* Touch on the ring drags at once; everywhere else on the card the page still scrolls */
+        .hit, .handle { touch-action: none; }
         .handle { cursor: grab; outline: none; transition: opacity .3s; }
         .handle circle { fill: #fff; stroke-width: 3; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
         .handle.comfort circle { stroke: var(--c-comfort); }
@@ -391,11 +389,16 @@ class AhcDualThermostatCard extends HTMLElement {
     svg.addEventListener("pointermove", (e) => this._onMove(e));
     svg.addEventListener("pointerup", (e) => this._onUp(e));
     svg.addEventListener("pointercancel", (e) => this._onUp(e));
-    // Only the svg's own capture counts: touch starts with implicit capture on the hit path,
+    // Only the svg's own capture counts: a pointer may start with implicit capture on the hit path,
     // which bubbles a lostpointercapture when the capture moves to the svg
     svg.addEventListener("lostpointercapture", (e) => { if (e.target === svg) this._onUp(e); });
-    // Block page scrolling once a touch drag is running
-    svg.addEventListener("touchmove", (e) => { if (this._drag) e.preventDefault(); }, { passive: false });
+    // Touch uses touch events where available (like HA's own slider): Safari/iOS cancels touch
+    // pointers too eagerly. preventDefault on the ring blocks scrolling only while dragging it.
+    this._touchEvents = "ontouchstart" in window;
+    svg.addEventListener("touchstart", (e) => this._onTouchStart(e), { passive: false });
+    svg.addEventListener("touchmove", (e) => this._onTouchMove(e), { passive: false });
+    svg.addEventListener("touchend", (e) => this._onTouchEnd(e));
+    svg.addEventListener("touchcancel", (e) => this._onTouchEnd(e));
 
     // Keyboard on handles
     for (const kind of ["comfort", "eco"]) {
@@ -459,50 +462,61 @@ class AhcDualThermostatCard extends HTMLElement {
     return (a.start - deg) / (a.start - a.end);
   }
 
-  _onDown(e) {
-    if (this._drag || this._press || !this._kindFromEvent(e)) return;
-    // Touch areas overlap near the ring ends: pick the ring by position, not by hit element
-    const [, y] = this._svgPoint(e.clientX, e.clientY);
+  // Touch areas overlap near the ring ends: pick the ring by position, not by hit element
+  _kindAt(clientX, clientY) {
+    const [, y] = this._svgPoint(clientX, clientY);
     const kind = y < CY ? "comfort" : "eco";
-    if (!this._st(this._config[kind])) return;
-    if (e.pointerType === "touch") {
-      const press = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      press.timer = setTimeout(() => {
-        if (this._press !== press) return;
-        this._press = null;
-        this._startDrag(kind, press.id, press.x, press.y);
-      }, PRESS_MS);
-      this._press = press;
-      return;
-    }
-    e.preventDefault();
-    this._startDrag(kind, e.pointerId, e.clientX, e.clientY);
+    return this._st(this._config[kind]) ? kind : null;
   }
 
-  _startDrag(kind, id, clientX, clientY) {
+  // Mouse and pen (and touch in browsers without touch events)
+  _onDown(e) {
+    if (e.pointerType === "touch" && this._touchEvents) return; // handled by the touch events
+    if (this._drag || !this._kindFromEvent(e)) return;
+    const kind = this._kindAt(e.clientX, e.clientY);
+    if (!kind) return;
+    e.preventDefault();
     try {
-      this._el.svg.setPointerCapture(id);
+      this._el.svg.setPointerCapture(e.pointerId);
     } catch (err) {
       return; // pointer already gone
     }
+    this._startDrag(kind, e.pointerId, e.clientX, e.clientY);
+  }
+
+  _onTouchStart(e) {
+    if (this._drag || !this._kindFromEvent(e)) return;
+    const t = e.changedTouches[0];
+    const kind = t && this._kindAt(t.clientX, t.clientY);
+    if (!kind) return;
+    e.preventDefault(); // no scrolling and no emulated mouse events for this touch
+    this._startDrag(kind, `t${t.identifier}`, t.clientX, t.clientY);
+  }
+
+  _touchOfDrag(list) {
+    if (!this._drag) return null;
+    for (let i = 0; i < list.length; i++) if (`t${list[i].identifier}` === this._drag.id) return list[i];
+    return null;
+  }
+
+  _onTouchMove(e) {
+    const t = this._touchOfDrag(e.changedTouches);
+    if (!t) return;
+    e.preventDefault();
+    this._dragTo(t.clientX, t.clientY);
+  }
+
+  _onTouchEnd(e) {
+    if (this._touchOfDrag(e.changedTouches)) this._endDrag();
+  }
+
+  _startDrag(kind, id, clientX, clientY) {
     this._drag = { kind, id, start: this._value(kind) };
     this._el.dial.classList.add("dragging");
     this._dragTo(clientX, clientY);
   }
 
-  _cancelPress() {
-    if (!this._press) return;
-    clearTimeout(this._press.timer);
-    this._press = null;
-  }
-
   _onMove(e) {
-    const p = this._press;
-    if (p && e.pointerId === p.id) {
-      // Moved before the hold time: the user is scrolling, not dragging
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP) this._cancelPress();
-      return;
-    }
     if (!this._drag || e.pointerId !== this._drag.id) return;
     this._dragTo(e.clientX, e.clientY);
   }
@@ -518,11 +532,11 @@ class AhcDualThermostatCard extends HTMLElement {
   }
 
   _onUp(e) {
-    if (this._press && e.pointerId === this._press.id) {
-      this._cancelPress(); // released or scrolled before the hold time: no change
-      return;
-    }
     if (!this._drag || e.pointerId !== this._drag.id) return;
+    this._endDrag();
+  }
+
+  _endDrag() {
     const { kind, start } = this._drag;
     this._drag = null;
     this._el.dial.classList.remove("dragging");

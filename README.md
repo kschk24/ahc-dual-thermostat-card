@@ -27,8 +27,8 @@ project and not affiliated with AHC.
 - Optional valve opening bar (in %). Without a valve entity the footer only shows
   "Heating" while the thermostat is heating
 - Visual editor, sliders usable by drag, tap, -/+ buttons and keyboard (arrow keys)
-- On touch screens a slider moves only after a short hold (about 0.25 s), so swiping over the
-  card scrolls the page instead of changing a temperature. Mouse and pen work instantly
+- Touch: put a finger on a ring and drag, no hold needed. Swiping anywhere else on the card
+  scrolls the page as usual
 - Adapts to narrow cards and uses the temperature unit of your Home Assistant (°C or °F)
 - Uses theme colours and standard Material Design Icons
 
